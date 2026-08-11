@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>لوحة التحكم في ESP32 عبر HiveMQ</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- MQTT.js CDN -->
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap');
+        body { font-family: 'Cairo', sans-serif; }
+    </style>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen flex flex-col justify-between">
+    <div>
+        <header class="bg-slate-800/80 backdrop-blur-md border-b border-slate-700 p-4 sticky top-0 z-50">
+            <div class="max-w-4xl mx-auto flex justify-between items-center">
+                <div class="flex items-center space-x-3 space-x-reverse">
+                    <div class="p-2.5 bg-indigo-600 rounded-xl text-white shadow-lg shadow-indigo-500/30">
+                        <i class="fa-solid fa-microchip text-xl"></i>
+                    </div>
+                    <div>
+                        <h1 class="font-bold text-lg text-white">نظام التحكم في ESP32 (38-Pin)</h1>
+                        <p class="text-xs text-slate-400">لوحة تحكم بروتوكول MQTT عبر HiveMQ</p>
+                    </div>
+                </div>
+                <div id="connection-badge" class="flex items-center space-x-2 space-x-reverse px-3.5 py-1.5 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                    <span class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
+                    <span id="connection-text">جاري الاتصال الوسيط...</span>
+                </div>
+            </div>
+        </header>
+
+        <main class="max-w-4xl mx-auto p-4 md:p-6 grid grid-cols-1 md:grid-cols-2 gap-6 mt-4">
+            <!-- LED Control Card -->
+            <div class="bg-slate-800/60 border border-slate-700/60 rounded-2xl p-6 flex flex-col justify-between shadow-xl backdrop-blur-sm">
+                <div>
+                    <div class="flex justify-between items-center mb-6">
+                        <h2 class="text-lg font-bold text-slate-200 flex items-center gap-2">
+                            <i class="fa-solid fa-lightbulb text-amber-400"></i>
+                            التحكم بالليد المدمج (GPIO 2)
+                        </h2>
+                        <span id="led-status-pill" class="text-xs px-3 py-1 rounded-full bg-slate-700 text-slate-400 font-bold">غير معروف</span>
+                    </div>
+
+                    <!-- LED Visualizing Glow -->
+                    <div class="flex justify-center my-8">
+                        <div id="led-bulb" class="w-36 h-36 rounded-full border-4 border-slate-700 bg-slate-950 flex items-center justify-center transition-all duration-500 shadow-inner">
+                            <i id="led-icon" class="fa-solid fa-lightbulb text-6xl text-slate-600 transition-all duration-500"></i>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Action Buttons -->
+                <div class="grid grid-cols-2 gap-4">
+                    <button id="btn-on" onclick="sendControlCommand('ON')" class="py-3 px-4 rounded-xl font-bold bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white transition-all shadow-lg shadow-emerald-900/30 flex items-center justify-center gap-2 border border-emerald-500/30">
+                        <i class="fa-solid fa-power-off"></i>
+                        تشغيل (ON)
+                    </button>
+                    <button id="btn-off" onclick="sendControlCommand('OFF')" class="py-3 px-4 rounded-xl font-bold bg-rose-600 hover:bg-rose-500 active:scale-95 text-white transition-all shadow-lg shadow-rose-900/30 flex items-center justify-center gap-2 border border-rose-500/30">
+                        <i class="fa-solid fa-power-off"></i>
+                        إيقاف (OFF)
+                    </button>
+                </div>
+            </div>
+
+            <!-- MQTT Configuration & Topics Card -->
+            <div class="bg-slate-800/60 border border-slate-700/60 rounded-2xl p-6 shadow-xl backdrop-blur-sm flex flex-col justify-between">
+                <div>
+                    <h2 class="text-lg font-bold text-slate-200 mb-4 flex items-center gap-2">
+                        <i class="fa-solid fa-sliders text-indigo-400"></i>
+                        إعدادات MQTT / HiveMQ
+                    </h2>
+                    
+                    <div class="space-y-4 text-sm">
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-400 mb-1">عنوان WebSocket لوسيط HiveMQ:</label>
+                            <input id="broker-host" type="text" value="ws://broker.hivemq.com:8000/mqtt" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-slate-200 text-xs dir-ltr font-mono focus:border-indigo-500 focus:outline-none">
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-400 mb-1">موضوع التحكم (Control Topic):</label>
+                            <input id="topic-control-input" type="text" value="esp32/led/control" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-slate-200 text-xs dir-ltr font-mono focus:border-indigo-500 focus:outline-none">
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-400 mb-1">موضوع الاستجابة (Status Topic):</label>
+                            <input id="topic-status-input" type="text" value="esp32/led/status" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-slate-200 text-xs dir-ltr font-mono focus:border-indigo-500 focus:outline-none">
+                        </div>
+                    </div>
+                </div>
+
+                <button onclick="reconnectMQTT()" class="mt-6 w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-sm font-bold transition-all flex items-center justify-center gap-2 shadow-lg shadow-indigo-900/40">
+                    <i class="fa-solid fa-rotate"></i>
+                    إعادة الاتصال بالوسيط
+                </button>
+            </div>
+
+            <!-- Console Logs -->
+            <div class="md:col-span-2 bg-slate-800/60 border border-slate-700/60 rounded-2xl p-6 shadow-xl backdrop-blur-sm">
+                <div class="flex justify-between items-center mb-3">
+                    <h3 class="text-sm font-bold text-slate-300 flex items-center gap-2">
+                        <i class="fa-solid fa-terminal text-emerald-400"></i>
+                        سجل الأحداث والبيانات (System Logs)
+                    </h3>
+                    <button onclick="clearLogs()" class="text-xs text-slate-400 hover:text-white transition-colors">
+                        مسح السجل
+                    </button>
+                </div>
+                <div id="log-container" class="h-36 bg-slate-950 border border-slate-800 rounded-xl p-3 font-mono text-xs overflow-y-auto space-y-1 text-slate-400 dir-ltr">
+                    <div>[System] Dashboard loading...</div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Footer -->
+    <footer class="p-4 text-center text-xs text-slate-500 border-t border-slate-800/80 mt-6">
+        تصميم خبير الأنظمة المدمجة وإنترنت الأشياء &copy; ESP32 MQTT Control
+    </footer>
+
+    <script>
+        let client = null;
+
+        function addLog(msg, type = 'info') {
+            const container = document.getElementById('log-container');
+            const time = new Date().toLocaleTimeString();
+            const logEntry = document.createElement('div');
+            
+            let colorClass = 'text-slate-400';
+            if (type === 'success') colorClass = 'text-emerald-400';
+            if (type === 'error') colorClass = 'text-rose-400';
+            if (type === 'warn') colorClass = 'text-amber-400';
+
+            logEntry.className = `${colorClass}`;
+            logEntry.innerText = `[${time}] ${msg}`;
+            container.appendChild(logEntry);
+            container.scrollTop = container.scrollHeight;
+        }
+
+        function clearLogs() {
+            document.getElementById('log-container').innerHTML = '';
+            addLog('Logs cleared.');
+        }
+
+        function connectMQTT() {
+            const host = document.getElementById('broker-host').value.trim();
+            const statusTopic = document.getElementById('topic-status-input').value.trim();
+            const badge = document.getElementById('connection-badge');
+            const badgeText = document.getElementById('connection-text');
+
+            addLog(`Attempting connection to ${host}...`);
+
+            try {
+                if (client) {
+                    client.end();
+                }
+
+                client = mqtt.connect(host, {
+                    clientId: 'WebDashboard_' + Math.random().toString(16).substr(2, 8),
+                    keepalive: 60,
+                    reconnectPeriod: 3000
+                });
+
+                client.on('connect', () => {
+                    addLog('MQTT Connected successfully to HiveMQ WebSocket!', 'success');
+                    badge.className = "flex items-center space-x-2 space-x-reverse px-3.5 py-1.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20";
+                    badgeText.innerText = "متصل بالوسيط";
+
+                    client.subscribe(statusTopic, (err) => {
+                        if (!err) {
+                            addLog(`Subscribed to status topic: ${statusTopic}`, 'success');
+                        } else {
+                            addLog(`Subscription error: ${err.message}`, 'error');
+                        }
+                    });
+                });
+
+                client.on('message', (topic, message) => {
+                    const payload = message.toString();
+                    addLog(`Received Payload [${payload}] on topic [${topic}]`, 'warn');
+                    if (topic === statusTopic) {
+                        updateLEDUI(payload);
+                    }
+                });
+
+                client.on('error', (err) => {
+                    addLog(`Connection error: ${err.message}`, 'error');
+                });
+
+                client.on('offline', () => {
+                    badge.className = "flex items-center space-x-2 space-x-reverse px-3.5 py-1.5 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-400 border border-rose-500/20";
+                    badgeText.innerText = "غير متصل";
+                });
+            } catch (err) {
+                addLog(`Configuration error: ${err.message}`, 'error');
+            }
+        }
+
+        function sendControlCommand(state) {
+            if (!client || !client.connected) {
+                addLog('Cannot publish: MQTT Client disconnected', 'error');
+                return;
+            }
+
+            const controlTopic = document.getElementById('topic-control-input').value.trim();
+            client.publish(controlTopic, state);
+            addLog(`Sent command [${state}] -> topic: ${controlTopic}`, 'info');
+        }
+
+        function updateLEDUI(state) {
+            const bulb = document.getElementById('led-bulb');
+            const icon = document.getElementById('led-icon');
+            const pill = document.getElementById('led-status-pill');
+
+            if (state === 'ON') {
+                bulb.className = "w-36 h-36 rounded-full border-4 border-emerald-400 bg-amber-400/20 flex items-center justify-center transition-all duration-500 shadow-[0_0_50px_rgba(251,191,36,0.6)]";
+                icon.className = "fa-solid fa-lightbulb text-6xl text-amber-300 drop-shadow-[0_0_15px_rgba(251,191,36,0.9)] transition-all duration-500";
+                pill.className = "text-xs px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30";
+                pill.innerText = "مضاء (ON)";
+            } else if (state === 'OFF') {
+                bulb.className = "w-36 h-36 rounded-full border-4 border-slate-700 bg-slate-950 flex items-center justify-center transition-all duration-500 shadow-inner";
+                icon.className = "fa-solid fa-lightbulb text-6xl text-slate-600 transition-all duration-500";
+                pill.className = "text-xs px-3 py-1 rounded-full bg-rose-500/20 text-rose-300 font-bold border border-rose-500/30";
+                pill.innerText = "مطفأ (OFF)";
+            }
+        }
+
+        function reconnectMQTT() {
+            connectMQTT();
+        }
+
+        // Initialize connection when DOM is loaded
+        window.onload = function() {
+            connectMQTT();
+        };
+    </script>
+</body>
+</html>
